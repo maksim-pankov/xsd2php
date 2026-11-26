@@ -289,11 +289,11 @@ class PHPConversionTest extends TestCase
         $this->assertFalse($codeZeitserientypType->hasMethod('getName'));
         $this->assertFalse($codeZeitserientypType->hasMethod('setListURI'));
         $this->assertFalse($codeZeitserientypType->hasMethod('getListURI'));
-        $value = $codeZeitserientypType->getProperty('listURI')->getDefaultValue()->getValue();
-        $this->assertTrue($value === "urn:xoev-de:fim:codeliste:xzufi.zeitserientyp");
+        $this->assertNull($codeZeitserientypType->getProperty('listURI')->getDefaultValue());
         $this->assertFalse($codeZeitserientypType->hasMethod('setListVersionID'));
         $this->assertFalse($codeZeitserientypType->hasMethod('getListVersionID'));
-        $value = $codeZeitserientypType->getProperty('listVersionID')->getDefaultValue()->getValue();
-        $this->assertTrue($value === "1.1");
+        $this->assertNull($codeZeitserientypType->getProperty('listVersionID')->getDefaultValue());
+        $this->assertStringContainsString("\$this->listURI = 'urn:xoev-de:fim:codeliste:xzufi.zeitserientyp';", $codeZeitserientypType->getMethod('__construct')->getBody());
+        $this->assertStringContainsString("\$this->listVersionID = '1.1';", $codeZeitserientypType->getMethod('__construct')->getBody());
     }
 }

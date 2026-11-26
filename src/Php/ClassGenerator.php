@@ -34,7 +34,7 @@ class ClassGenerator
         $this->strictTypes = true;
     }
 
-    private function handleBody(Generator\ClassGenerator $class, PHPClass $type): bool
+    private function handleBody(Generator\ClassGenerator $class, PHPClass $type, array &$initializers): bool
     {
         foreach ($type->getProperties() as $prop) {
             $name = $prop->getName();
@@ -46,6 +46,10 @@ class ClassGenerator
 
                 if (!$parentProp || $valDiff) {
                     $this->handleProperty($class, $prop);
+                    $value = $this->getInitialValue($prop);
+                    if ($value !== null) {
+                        $initializers[$name] = $value;
+                    }
                 }
 
                 if (!$parentProp) {
@@ -371,11 +375,6 @@ class ClassGenerator
 
         $class->addPropertyFromGenerator($generatedProp);
 
-        /* if ($prop->getType() && (!$prop->getType()->getNamespace() && $prop->getType()->getName() == 'array')) {
-            $generatedProp
-                ->setDefaultValue([], PropertyValueGenerator::TYPE_AUTO, PropertyValueGenerator::OUTPUT_SINGLE_LINE);
-        } */
-
         $docBlock = new DocBlockGenerator();
         $docBlock->setWordWrap(false);
         $generatedProp->setDocBlock($docBlock);
@@ -395,8 +394,6 @@ class ClassGenerator
                     $tag->setTypes($t->getPhpType() . '[]');
                 }
             }
-
-            $generatedProp->setDefaultValue($type->getArg()->getDefault());
         } elseif ($type) {
             if ($type->isNativeType()) {
                 $tag->setTypes($type->getPhpType());
@@ -405,17 +402,64 @@ class ClassGenerator
             } else {
                 $tag->setTypes($prop->getType()->getPhpType());
             }
-
-            $value = $prop->getFixed() ?? $prop->getDefault();
-            if ($value !== null) {
-                if ($type->getName() === 'bool') {
-                    $value = $value === 'true';
-                }
-                $generatedProp->setDefaultValue($value);
-            }
         }
 
         $docBlock->setTag($tag);
+    }
+
+    private function getInitialValue(PHPProperty $prop): mixed
+    {
+        $type = $prop->getType();
+        if ($type instanceof PHPClassOf) {
+            return $type->getArg()->getDefault();
+        }
+
+        $value = $prop->getFixed() ?? $prop->getDefault();
+        if ($value !== null && $type?->getName() === 'bool') {
+            return $value === 'true';
+        }
+
+        return $type ? $value : null;
+    }
+
+    private function hasInitialValues(PHPClass $type): bool
+    {
+        foreach ($type->getProperties() as $prop) {
+            if ($prop->getName() !== '__value' && $this->getInitialValue($prop) !== null) {
+                return true;
+            }
+        }
+
+        return $type->getExtends() && $this->hasInitialValues($type->getExtends());
+    }
+
+    private function addInitializers(LaminasClassGenerator $class, PHPClass $type, array $initializers): void
+    {
+        if (!$initializers) {
+            return;
+        }
+
+        $body = [];
+        if ($class->hasMethod('__construct')) {
+            $body[] = $class->getMethod('__construct')->getBody();
+        } else {
+            $constructor = new MethodGenerator('__construct');
+            if ($parent = $type->getExtends()) {
+                if ($parent->hasPropertyInHierarchy('__value')) {
+                    $constructor->setParameter(new ParameterGenerator('value'));
+                    $body[] = 'parent::__construct($value);';
+                } elseif ($this->hasInitialValues($parent)) {
+                    $body[] = 'parent::__construct();';
+                }
+            }
+            $class->addMethodFromGenerator($constructor);
+        }
+
+        foreach ($initializers as $name => $value) {
+            $body[] = '$this->' . $name . ' = ' . var_export($value, true) . ';';
+        }
+
+        $class->getMethod('__construct')->setBody(implode(PHP_EOL, $body));
     }
 
     public function generate(PHPClass $type): ?LaminasClassGenerator
@@ -448,7 +492,9 @@ class ClassGenerator
             }
         }
 
-        if ($this->handleBody($class, $type)) {
+        $initializers = [];
+        if ($this->handleBody($class, $type, $initializers)) {
+            $this->addInitializers($class, $type, $initializers);
             return $class;
         }
 
